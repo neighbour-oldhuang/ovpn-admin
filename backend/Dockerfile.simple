@@ -1,0 +1,25 @@
+# 使用本地已编译的二进制文件
+FROM cir-p-main.erp.cn/common/nginx:1.25.1 AS base
+RUN apk add --no-cache ca-certificates easy-rsa openvpn iptables curl jq || \
+    (apt-get update && apt-get install -y ca-certificates easy-rsa openvpn iptables curl jq)
+
+FROM scratch
+COPY --from=base /lib /lib
+COPY --from=base /usr /usr
+COPY --from=base /etc/ssl /etc/ssl
+COPY --from=base /etc/ca-certificates /etc/ca-certificates
+
+WORKDIR /app
+
+# 复制本地编译好的二进制
+COPY ovpn-server-k8s /app/ovpn-server
+COPY init-admin /app/
+
+# 创建必要的目录
+RUN mkdir -p /data /etc/openvpn /var/log /tmp
+
+# 暴露端口
+EXPOSE 8080
+
+# 启动命令
+CMD ["/app/ovpn-server"]

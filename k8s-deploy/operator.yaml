@@ -1,0 +1,128 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ovpn-admin-config
+  namespace: ovpn-admin
+data:
+  config.yaml: |
+    server:
+      host: 0.0.0.0
+      port: 8080
+
+    database:
+      type: postgres
+      dsn: "host=postgres port=5432 user=ovpn_admin password=change-me-in-production dbname=ovpn_admin sslmode=disable"
+
+    openvpn:
+      management_port_start: 7505
+      config_dir: /etc/openvpn
+      easy_rsa_dir: /usr/share/easy-rsa
+
+    security:
+      jwt_secret: "change-me-in-production-please"
+      session_timeout: 24h
+      mfa_issuer: "OpenVPN Admin"
+
+    logging:
+      level: info
+      file: /var/log/ovpn-admin.log
+
+    k8s:
+      enabled: true
+      kubeconfig: ""
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ovpn-admin-operator
+  namespace: ovpn-admin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ovpn-admin-operator
+  template:
+    metadata:
+      labels:
+        app: ovpn-admin-operator
+    spec:
+      serviceAccountName: ovpn-admin
+      containers:
+      - name: operator
+        image: cir-p-main.erp.cn/devops/ovpn-admin:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: GIN_MODE
+          value: "release"
+        volumeMounts:
+        - name: config
+          mountPath: /app/config.yaml
+          subPath: config.yaml
+        - name: easy-rsa
+          mountPath: /usr/share/easy-rsa
+        - name: tmp
+          mountPath: /tmp
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        livenessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - "pidof ovpn-server || test -f /proc/1/cmdline"
+          initialDelaySeconds: 10
+          periodSeconds: 10
+      volumes:
+      - name: config
+        configMap:
+          name: ovpn-admin-config
+      - name: easy-rsa
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
+      initContainers:
+      - name: install-easy-rsa
+        image: alpine:latest
+        command:
+        - sh
+        - -c
+        - |
+          apk add --no-cache easy-rsa
+          cp -r /usr/share/easy-rsa/* /easy-rsa/
+        volumeMounts:
+        - name: easy-rsa
+          mountPath: /easy-rsa
+      - name: wait-for-postgres
+        image: postgres:15-alpine
+        command:
+        - sh
+        - -c
+        - |
+          until pg_isready -h postgres -p 5432 -U ovpn_admin; do
+            echo "Waiting for PostgreSQL..."
+            sleep 2
+          done
+          echo "PostgreSQL is ready!"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ovpn-admin-operator
+  namespace: ovpn-admin
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8080
+    targetPort: 8080
+    name: http
+  selector:
+    app: ovpn-admin-operator

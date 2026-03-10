@@ -1,0 +1,128 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: openvpn-{{ .Name }}
+  namespace: {{ .Namespace }}
+spec:
+  serviceName: openvpn-{{ .Name }}
+  replicas: {{ .Replicas }}
+  selector:
+    matchLabels:
+      app: openvpn
+      instance: {{ .Name }}
+  template:
+    metadata:
+      labels:
+        app: openvpn
+        instance: {{ .Name }}
+    spec:
+      # 使用主机网络
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      
+      containers:
+      - name: openvpn
+        image: your-registry/openvpn:latest
+        securityContext:
+          capabilities:
+            add:
+            - NET_ADMIN
+        env:
+        # 传递服务实例 ID
+        - name: SERVER_ID
+          value: "{{ .ServerID }}"
+        # Operator API 地址
+        - name: OPERATOR_API
+          value: "http://ovpn-admin-operator:8080"
+        # 服务端口
+        - name: SERVICE_PORT
+          value: "{{ .ServicePort }}"
+        # 协议
+        - name: PROTOCOL
+          value: "{{ .Protocol }}"
+        # 加密配置
+        - name: CIPHER
+          value: "{{ .Cipher }}"
+        - name: AUTH
+          value: "{{ .Auth }}"
+        - name: TLS_VERSION_MIN
+          value: "{{ .TLSVersionMin }}"
+        # 网络配置
+        - name: MAX_CLIENTS
+          value: "{{ .MaxClients }}"
+        - name: REDIRECT_GATEWAY
+          value: "{{ .RedirectGateway }}"
+        - name: CLIENT_TO_CLIENT
+          value: "{{ .ClientToClient }}"
+        - name: DUPLICATE_CN
+          value: "{{ .DuplicateCN }}"
+        # DNS 和路由 (JSON 格式)
+        - name: DNS_SERVERS
+          value: '{{ .DNS }}'
+        - name: ROUTES
+          value: '{{ .Routes }}'
+        
+        # 启动命令
+        command: ["/scripts/k8s-pod-init.sh"]
+        
+        volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+        - name: openvpn-data
+          mountPath: /etc/openvpn
+      
+      volumes:
+      - name: scripts
+        configMap:
+          name: openvpn-init-scripts
+          defaultMode: 0755
+  
+  volumeClaimTemplates:
+  - metadata:
+      name: openvpn-data
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openvpn-{{ .Name }}
+  namespace: {{ .Namespace }}
+  annotations:
+    {{- range $key, $value := .ServiceAnnotations }}
+    {{ $key }}: {{ $value }}
+    {{- end }}
+  labels:
+    app: openvpn
+    instance: {{ .Name }}
+    {{- range $key, $value := .ServiceLabels }}
+    {{ $key }}: {{ $value }}
+    {{- end }}
+spec:
+  type: {{ .ServiceType }}
+  sessionAffinity: ClientIP  # 会话粘性
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 10800  # 3小时
+  externalTrafficPolicy: Local  # 保持源 IP
+  ports:
+  - port: {{ .ServicePort }}
+    targetPort: {{ .ServicePort }}
+    protocol: {{ .Protocol | upper }}
+    name: openvpn
+  selector:
+    app: openvpn
+    instance: {{ .Name }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openvpn-init-scripts
+  namespace: {{ .Namespace }}
+data:
+  k8s-pod-init.sh: |
+    #!/bin/bash
+    # (脚本内容见 scripts/k8s-pod-init.sh)

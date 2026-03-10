@@ -1,0 +1,89 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ovpn-admin-frontend
+  namespace: ovpn-admin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ovpn-admin-frontend
+  template:
+    metadata:
+      labels:
+        app: ovpn-admin-frontend
+    spec:
+      containers:
+      - name: frontend
+        image: cir-p-main.erp.cn/devops/ovpn-admin-frontend:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: VUE_APP_API_URL
+          value: "http://ovpn-admin-operator:8080"
+        volumeMounts:
+        - name: nginx-config
+          mountPath: /etc/nginx/conf.d/default.conf
+          subPath: default.conf
+        - name: nginx-main-config
+          mountPath: /etc/nginx/nginx.conf
+          subPath: nginx.conf
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
+      volumes:
+      - name: nginx-config
+        configMap:
+          name: nginx-frontend-config
+      - name: nginx-main-config
+        configMap:
+          name: nginx-main-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ovpn-admin-frontend
+  namespace: ovpn-admin
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8080
+    targetPort: 8080
+    name: http
+  selector:
+    app: ovpn-admin-frontend
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ovpn-admin
+  namespace: ovpn-admin
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: ovpn-admin.example.com
+    http:
+      paths:
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: ovpn-admin-operator
+            port:
+              number: 8080
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: ovpn-admin-frontend
+            port:
+              number: 80
